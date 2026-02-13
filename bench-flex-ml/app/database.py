@@ -1,24 +1,25 @@
-from sqlalchemy import create_engine
 import pandas as pd
+from sqlalchemy import create_engine
 
-# CONEXÃO COM O DOCKER
-# User: taskmaster / Pass: taskmaster / DB: benchflex_dw
-DATABASE_URL = "postgresql://taskmaster:taskmaster@localhost:5432/benchflex_dw"
+# Substitua pelas suas credenciais reais
+engine = create_engine('postgresql://taskmaster:taskmaster@localhost:5432/benchflex_dw')
 
-engine = create_engine(DATABASE_URL)
+def get_raw_table(table_name: str) -> pd.DataFrame:
+    """Extrai 100% dos registros de uma tabela bruta do BenchFlex."""
+    query = f'SELECT * FROM "{table_name}"'
+    return pd.read_sql(query, engine)
 
-def get_training_data():
-    """Puxa dados da View SQL para o Pandas"""
-    try:
-    
-        df = pd.read_sql("SELECT * FROM vw_dataset_ml", engine)
-        
-        # Converte colunas numéricas (segurança)
-        cols = ['duracao_total_min', 'tempo_parado_min', 'qtd_interrupcoes', 'target_perda_kg']
-        for c in cols:
-            if c in df.columns:
-                df[c] = pd.to_numeric(df[c], errors='coerce').fillna(0)
-        return df
-    except Exception as e:
-        print(f"❌ Erro de Banco: {e}")
-        return pd.DataFrame()
+def load_all_factory_data() -> dict:
+    """
+    Carrega as 6 tabelas de chão de fábrica mapeadas na imagem.
+    Retorna um dicionário de DataFrames para análise forense individual.
+    """
+    tabelas = [
+        "pcp_agrtempos",   # Tempos de Produção
+        "pcp_irog_geral",  # OEE Geral
+        "pcp_irog_turno",  # OEE por Turno
+        "pcpapparada",     # Paradas
+        "pcpapperda",      # Perdas
+        "pcpapproducao"   # Produção
+    ]
+    return {tab: get_raw_table(tab) for tab in tabelas}
