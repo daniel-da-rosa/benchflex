@@ -1,0 +1,25 @@
+# Segurança: Nunca suba arquivos de ambiente
+.env
+.env.local
+.env.*.local
+
+# Maven: Ignorar a pasta de build
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.restoreBackup
+
+# IDE: IntelliJ IDEA
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+
+# IDE: VS Code
+.vscode/
+bin/
+
+# Logs
+*.log

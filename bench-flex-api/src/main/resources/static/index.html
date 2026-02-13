@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BenchFlex AI - Analytics Command</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <style>
+        :root {
+            --bg-dark: #121212;
+            --card-bg: #1e1e1e;
+            --text-main: #e0e0e0;
+            --accent-blue: #3b82f6;
+            --accent-green: #10b981;
+            --accent-red: #ef4444;
+            --accent-gold: #f59e0b;
+        }
+
+        body { background-color: var(--bg-dark); color: var(--text-main); font-family: 'Segoe UI', sans-serif; }
+
+        .card {
+            background-color: var(--card-bg);
+            border: 1px solid #333;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+
+        .form-control, .form-select {
+            background-color: #2d2d2d; border-color: #444; color: #fff;
+        }
+        .form-control:focus {
+            background-color: #333; color: #fff; border-color: var(--accent-blue); box-shadow: none;
+        }
+
+        .metric-value { font-size: 2.2rem; font-weight: 700; letter-spacing: -1px; }
+        .metric-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; color: #888; }
+
+        .badge-diff { font-size: 0.9rem; padding: 5px 10px; border-radius: 6px; }
+
+        .ai-box {
+            background: linear-gradient(145deg, #2a2a2a, #202020);
+            border-left: 4px solid var(--accent-blue);
+            padding: 20px;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            line-height: 1.6;
+        }
+
+        /* Loading Animation */
+        .scanning::after {
+            content: " 📡";
+            animation: blink 1s infinite;
+        }
+        @keyframes blink { 0% { opacity: 0; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body class="p-3">
+
+<div class="container-fluid" style="max-width: 1400px;">
+    <div class="d-flex justify-content-between align-items-center mb-4 border-bottom border-secondary pb-3">
+        <div>
+            <h3 class="m-0 fw-bold"><i class="fa-solid fa-industry me-2"></i>BenchFlex <span style="color: var(--accent-blue)">Analytics</span></h3>
+            <small class="text-muted">Sistema de Apoio à Decisão Industrial (Preditivo & Prescritivo)</small>
+        </div>
+        <div>
+            <span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="fa-solid fa-circle me-1" style="font-size: 8px;"></i> ONLINE</span>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-lg-3">
+            <div class="card p-3 mb-3">
+                <h6 class="text-white border-bottom pb-2 mb-3 border-secondary"><i class="fa-solid fa-sliders me-2"></i>Parâmetros da OP</h6>
+                <form id="simForm">
+                    <div class="mb-2">
+                        <label class="small text-muted">ID Máquina</label>
+                        <input type="number" class="form-control" id="id_maquina" value="103">
+                    </div>
+                    <div class="mb-2">
+                        <label class="small text-muted">ID Produto</label>
+                        <input type="number" class="form-control" id="id_produto" value="200174">
+                    </div>
+                    <div class="mb-2">
+                        <label class="small text-muted">Hora Início (0-23h)</label>
+                        <input type="number" class="form-control" id="hora_inicio" value="8" min="0" max="23">
+                    </div>
+                    <div class="mb-3">
+                        <label class="small text-muted">Duração (min)</label>
+                        <input type="number" class="form-control" id="duracao" value="180">
+                    </div>
+
+                    <h6 class="text-warning mt-4 border-bottom pb-2 mb-3 border-secondary" style="font-size: 0.8rem;">INCIDENTES SIMULADOS</h6>
+
+                    <div class="mb-2">
+                        <label class="small text-muted">Tempo Parado (min)</label>
+                        <input type="number" class="form-control" id="parada" value="0">
+                    </div>
+                    <div class="mb-4">
+                        <label class="small text-muted">Interrupções (qtd)</label>
+                        <input type="number" class="form-control" id="interrupcoes" value="0">
+                    </div>
+
+                    <button type="button" class="btn btn-primary w-100 py-2 fw-bold" onclick="simular()">
+                        <i class="fa-solid fa-bolt me-2"></i> SIMULAR CENÁRIO
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <div class="col-lg-9">
+
+            <div class="row mb-4 g-3">
+                <div class="col-md-4">
+                    <div class="card p-3 h-100 text-center position-relative overflow-hidden">
+                        <div class="metric-label mb-2">Sua Simulação (Perda)</div>
+                        <div id="resultKg" class="metric-value text-white">--</div>
+                        <div id="statusSimulacao" class="small mt-2 text-muted">Aguardando...</div>
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div class="card p-3 h-100 text-center">
+                        <div class="metric-label mb-2">Média Histórica (Produto)</div>
+                        <div id="mediaHist" class="metric-value text-muted">--</div>
+                        <div class="mt-2">
+                            <span id="diffBadge" class="badge bg-secondary">Comparativo Indisponível</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div class="card p-3 h-100 text-center border-start border-4 border-success">
+                        <div class="metric-label mb-2">Melhor Alternativa</div>
+                        <div id="melhorMaq" class="metric-value text-success" style="font-size: 1.8rem;">--</div>
+                        <div id="melhorMaqVal" class="small mt-2 text-muted">Baseado no histórico</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-3">
+
+                <div class="col-md-7">
+                    <div class="card p-3 mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="m-0 text-muted small fw-bold">RANKING DE EFICIÊNCIA (MÁQUINAS)</h6>
+                        </div>
+                        <canvas id="benchChart" height="140"></canvas>
+                    </div>
+
+                    <div class="card p-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="m-0 text-muted small fw-bold">DIAGNÓSTICO TÉCNICO (CAUSAS RAÍZES)</h6>
+                        </div>
+                        <canvas id="shapChart" height="120"></canvas>
+                    </div>
+                </div>
+
+                <div class="col-md-5">
+                    <div class="card h-100">
+                        <div class="card-header bg-transparent border-secondary d-flex justify-content-between align-items-center">
+                            <span class="fw-bold text-white"><i class="fa-solid fa-robot me-2 text-primary"></i>Consultor IA</span>
+                            <span class="badge bg-dark border border-secondary text-muted">Groq Llama-3</span>
+                        </div>
+                        <div class="card-body">
+                            <div id="relatorioIA" class="ai-box h-100">
+                                <p class="text-muted fst-italic">Execute a simulação para receber o parecer executivo...</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let benchChartInstance = null;
+    let shapChartInstance = null;
+
+    async function simular() {
+        // UI Loading State
+        const btn = document.querySelector('button');
+        const relatorioDiv = document.getElementById('relatorioIA');
+
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> PROCESSANDO...';
+
+        relatorioDiv.innerHTML = '<p class="text-warning scanning">Analisando dados históricos e calculando probabilidades...</p>';
+        document.getElementById('statusSimulacao').innerText = "Calculando...";
+
+        // Payload
+        const payload = {
+            id_maquina: document.getElementById('id_maquina').value,
+            id_produto: document.getElementById('id_produto').value,
+            hora_inicio: parseInt(document.getElementById('hora_inicio').value),
+            duracao_total_min: parseFloat(document.getElementById('duracao').value),
+            tempo_parado_min: parseFloat(document.getElementById('parada').value),
+            qtd_interrupcoes: parseInt(document.getElementById('interrupcoes').value)
+        };
+
+        try {
+            const response = await fetch('/api/analisar', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) throw new Error("Erro na API Java");
+
+            const data = await response.json();
+
+            // Renders
+            renderizarKPIs(data);
+            renderizarComparativo(data); // Novo!
+            renderizarGraficos(data);
+            renderizarTextoIA(data.relatorio_ia);
+
+        } catch (error) {
+            alert("Erro: " + error.message);
+            console.error(error);
+            relatorioDiv.innerHTML = '<span class="text-danger">Erro ao processar. Verifique o console.</span>';
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-bolt me-2"></i> SIMULAR CENÁRIO';
+        }
+    }
+
+    function renderizarKPIs(data) {
+        const kg = data.previsao_kg;
+        const divKg = document.getElementById('resultKg');
+        const divStatus = document.getElementById('statusIA');
+
+        divKg.innerText = kg.toFixed(2) + " kg";
+
+        // Cores Dinâmicas
+        if (kg > 15) { // Regra arbitrária visual
+            divKg.style.color = "var(--accent-red)";
+        } else {
+            divKg.style.color = "var(--accent-green)";
+        }
+        document.getElementById('statusSimulacao').innerText = "Cálculo Preditivo Concluído";
+    }
+
+    function renderizarComparativo(data) {
+        const comp = data.comparativo;
+        const pred = data.previsao_kg;
+
+        // 1. Média
+        const divMedia = document.getElementById('mediaHist');
+        if(comp.media_historica_produto > 0) {
+            divMedia.innerText = comp.media_historica_produto + " kg";
+        } else {
+            divMedia.innerText = "N/A";
+        }
+
+        // 2. Badge de Diferença
+        const badge = document.getElementById('diffBadge');
+        if (comp.media_historica_produto > 0) {
+            const diff = comp.diferenca_percentual;
+            if (diff < 0) {
+                // Melhor que a média (predição menor)
+                badge.className = "badge bg-success badge-diff";
+                badge.innerHTML = `<i class="fa-solid fa-arrow-down"></i> ${Math.abs(diff)}% melhor que a média`;
+            } else {
+                // Pior que a média
+                badge.className = "badge bg-danger badge-diff";
+                badge.innerHTML = `<i class="fa-solid fa-arrow-up"></i> ${diff}% pior que a média`;
+            }
+        } else {
+            badge.className = "badge bg-secondary badge-diff";
+            badge.innerText = "Sem dados suficientes";
+        }
+
+        // 3. Melhor Alternativa
+        const divMelhor = document.getElementById('melhorMaq');
+        const divMelhorVal = document.getElementById('melhorMaqVal');
+
+        if (comp.melhor_maquina) {
+            divMelhor.innerText = "Máq " + comp.melhor_maquina;
+            divMelhorVal.innerText = `Média Histórica: ${comp.melhor_maquina_perda} kg`;
+        } else {
+            divMelhor.innerText = "-";
+            divMelhorVal.innerText = "Única opção disponível";
+        }
+    }
+
+    function renderizarGraficos(data) {
+        // --- GRÁFICO 1: BENCHMARKING (Ranking) ---
+        const ctxBench = document.getElementById('benchChart').getContext('2d');
+        if (benchChartInstance) benchChartInstance.destroy();
+
+        const comp = data.comparativo;
+        // Monta dados: Você + Top 3 Maquinas
+        let labels = ["SUA SIMULAÇÃO"];
+        let values = [data.previsao_kg];
+        let bgColors = ["#3b82f6"]; // Azul pra você
+
+        if (comp.ranking_maquinas) {
+            comp.ranking_maquinas.forEach(m => {
+                labels.push("Máq " + m.maquina);
+                values.push(m.perda_media);
+                bgColors.push("#444"); // Cinza pros outros
+            });
+        }
+
+        benchChartInstance = new Chart(ctxBench, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{
+                    data: values,
+                    backgroundColor: bgColors,
+                    borderRadius: 4,
+                    barPercentage: 0.6
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { grid: { color: '#333' }, ticks: { color: '#888' } },
+                    y: { grid: { display: false }, ticks: { color: '#fff' } }
+                }
+            }
+        });
+
+        // --- GRÁFICO 2: SHAP (Fatores) ---
+        const ctxShap = document.getElementById('shapChart').getContext('2d');
+        if (shapChartInstance) shapChartInstance.destroy();
+
+        const fatores = data.fatores || [];
+        const fLabels = fatores.map(f => f.feature);
+        const fValues = fatores.map(f => f.impacto_kg);
+        // SHAP Perda: Valor Positivo AUMENTA perda (Vermelho), Negativo REDUZ (Verde)
+        const fColors = fValues.map(v => v > 0 ? '#ef4444' : '#10b981');
+
+        shapChartInstance = new Chart(ctxShap, {
+            type: 'bar',
+            data: {
+                labels: fLabels,
+                datasets: [{
+                    data: fValues,
+                    backgroundColor: fColors,
+                    borderRadius: 4
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { grid: { color: '#333' }, ticks: { color: '#888' } },
+                    y: { grid: { display: false }, ticks: { color: '#fff' } }
+                }
+            }
+        });
+    }
+
+    function renderizarTextoIA(markdownText) {
+        const div = document.getElementById('relatorioIA');
+        if (!markdownText) {
+            div.innerHTML = '<span class="text-muted">Sem análise disponível.</span>';
+            return;
+        }
+        div.innerHTML = marked.parse(markdownText);
+    }
+</script>
+
+</body>
+</html>

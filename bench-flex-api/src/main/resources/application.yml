@@ -1,0 +1,11 @@
+langchain4j:
+  open-ai:
+    chat-model:
+      base-url: https://api.groq.com/openai/v1
+      api-key: ${GROQ_KEY}
+      model-name: llama-3.3-70b-versatile
+      temperature: 0.1
+      log-requests: true
+      log-responses: true
+server:
+  port: 8081
