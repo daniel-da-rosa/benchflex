@@ -123,8 +123,15 @@ def load_ficha():
     items = fix_and_load_json("pcpficha.json")
     if not items: return 0
     df = pd.DataFrame(items)
-    df[['produto','atributo','valor_padrao','versao']].to_sql('pcp_ficha', engine, if_exists='append', index=False)
-    return len(df)
+    
+    # Selecionamos as colunas incluindo o novo campo 'nome'
+    cols = ['produto', 'atributo', 'nome', 'valor_padrao', 'versao']
+    
+    # Filtra apenas as colunas que realmente existem no JSON (garantia)
+    df_final = df[[c for c in cols if c in df.columns]].copy()
+
+    df_final.to_sql('pcp_ficha', engine, if_exists='append', index=False)
+    return len(df_final)
 
 def load_cap_recurso():
     items = fix_and_load_json("pcpcaprecurso.json")
@@ -155,6 +162,16 @@ def prepare_database():
         conn.execute(text("CREATE TABLE pcp_ficha (produto VARCHAR(50), atributo INT, valor_padrao TEXT, versao VARCHAR(10))"))
         conn.execute(text("CREATE TABLE pcp_cap_recurso (codigo VARCHAR(50), unidade VARCHAR(10), nome VARCHAR(100), recurso INT, etapa INT, tempo_acerto INT, minutos_unidade NUMERIC(15,8), recurso_padrao CHAR(1), perc_eficiencia NUMERIC(15,4))"))
         conn.execute(text("CREATE TABLE pcp_op_recurso (op BIGINT, recurso INT, etapa INT, quantidade NUMERIC(15,4), data_prog_ini DATE, data_prog_fim DATE, descricao_situacao VARCHAR(50), data_hora_inicio TIMESTAMP, data_hora_fim TIMESTAMP, c_quantidade_produzida NUMERIC(15,4), c_quantidade_perdida NUMERIC(15,4), peso NUMERIC(15,4), tempo_acerto INT)"))
+        conn.execute(text("DROP TABLE IF EXISTS pcp_ficha CASCADE"))
+        conn.execute(text("""
+            CREATE TABLE pcp_ficha (
+                produto VARCHAR(50),
+                atributo INT,
+                nome VARCHAR(100), -- Coluna nova adicionada
+                valor_padrao TEXT,
+                versao VARCHAR(10)
+            )
+        """))
 
 def create_view():
     print("🧠 Criando VIEW ML...")
