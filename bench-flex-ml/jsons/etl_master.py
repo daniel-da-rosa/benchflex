@@ -5,365 +5,185 @@ from sqlalchemy import create_engine, text
 import os
 
 # ==============================================================================
-# CONFIG
+# CONFIG & PATHS (Ajustado para ler da mesma pasta do script)
 # ==============================================================================
 DATABASE_URL = "postgresql://taskmaster:taskmaster@localhost:5432/benchflex_dw"
 engine = create_engine(DATABASE_URL)
 
+# Agora ele aponta para a pasta onde o etl_master.py está (C:\bench-flex\bench-flex-ml\jsons)
+JSON_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # ==============================================================================
-# JSON SANITIZER
+# UTILS
 # ==============================================================================
 def fix_and_load_json(filename):
-    if not os.path.exists(filename):
-        print(f"⚠️ Arquivo {filename} não encontrado. Pulando...")
+    filepath = os.path.join(JSON_DIR, filename)
+    if not os.path.exists(filepath):
+        print(f"⚠️ Arquivo {filename} não encontrado.")
         return []
 
     print(f"🔧 Saneando {filename}...")
     raw = ""
-
     try:
-        with open(filename, 'r', encoding='utf-8') as f:
+        with open(filepath, 'r', encoding='utf-8') as f:
             raw = f.read().strip()
     except UnicodeDecodeError:
         print("   🔸 Detectado encoding legado. Convertendo...")
-        with open(filename, 'r', encoding='latin-1') as f:
+        with open(filepath, 'r', encoding='latin-1') as f:
             raw = f.read().strip()
 
-    if raw.startswith(","): raw = raw[1:]
-    if not raw.startswith("{"): raw = "{" + raw
-    if not raw.endswith("}"): raw = raw + "}"
+    if not raw: return []
 
-    # Regex decimal mais segura
+    raw = re.sub(r'^[\s,]+', '', raw)
+    raw = raw.replace(r'\/', '/')
     raw = re.sub(r'(?<=\d),(?=\d)', '.', raw)
+
+    if not (raw.startswith('{') or raw.startswith('[')):
+        raw = '{"items": [' + raw + ']}'
 
     try:
         data = json.loads(raw)
-        return data.get("items", data)
+        return data.get("items", [data]) if isinstance(data, dict) else data
     except json.JSONDecodeError:
-        start = raw.find('[')
-        if start != -1:
+        objs = re.findall(r'\{.*?\}', raw, re.DOTALL)
+        results = []
+        for o in objs:
             try:
-                data, _ = json.JSONDecoder().raw_decode(raw[start:])
-                return data
-            except:
-                pass
-        print(f"❌ Falha crítica ao ler {filename}")
-        return []
-
+                o_clean = re.sub(r'(?<=\d),(?=\d)', '.', o)
+                results.append(json.loads(o_clean))
+            except: continue
+        return results
 
 # ==============================================================================
-# DATABASE PREPARATION
-# ==============================================================================
-def prepare_database():
-    print("🔨 Recriando estrutura do banco...")
-    with engine.begin() as conn:
-
-        conn.execute(text("DROP VIEW IF EXISTS vw_dataset_ml CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS pcpapproducao CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS pcpapparada CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS pcpapperda CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS pcp_agrtempos CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS pcp_irog_geral CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS pcp_irog_turno CASCADE"))
-
-        conn.execute(text("""
-            CREATE TABLE pcpapproducao (
-                op BIGINT,
-                recurso INT,
-                produto VARCHAR(50),
-                data_hora_ini TIMESTAMP,
-                data_hora_fim TIMESTAMP,
-                quantidade NUMERIC(15,4),
-                peso NUMERIC(15,4),
-                situacao CHAR(1)
-            )
-        """))
-
-        conn.execute(text("""
-            CREATE TABLE pcpapparada (
-                op BIGINT,
-                recurso INT,
-                data_hora_ini TIMESTAMP,
-                data_hora_fim TIMESTAMP,
-                motivo INT,
-                descricao VARCHAR(100)
-            )
-        """))
-
-        conn.execute(text("""
-            CREATE TABLE pcpapperda (
-                op BIGINT,
-                recurso INT,
-                produto VARCHAR(50),
-                data_hora TIMESTAMP,
-                peso NUMERIC(15,4),
-                motivo INT,
-                motivo_descr VARCHAR(100)
-            )
-        """))
-
-        conn.execute(text("""
-            CREATE TABLE pcp_agrtempos (
-                op BIGINT,
-                recurso INT,
-                produto VARCHAR(50),
-                instante_inicio TIMESTAMP,
-                instante_fim TIMESTAMP,
-                quantidade_prod NUMERIC(15,4),
-                peso_prod NUMERIC(15,4),
-                situacao CHAR(1)
-            )
-        """))
-
-        conn.execute(text("""
-            CREATE TABLE pcp_irog_geral (
-                recurso INT,
-                tipo_recurso INT,
-                tempo_disponivel NUMERIC(15,4),
-                tempo_producao NUMERIC(15,4),
-                tempo_ocioso NUMERIC(15,4),
-                produtividade_real NUMERIC(15,4),
-                perc_irog NUMERIC(15,4),
-                perc_oee NUMERIC(15,4)
-            )
-        """))
-
-        conn.execute(text("""
-            CREATE TABLE pcp_irog_turno (
-                recurso INT,
-                turno VARCHAR(10),
-                tempo_disponivel NUMERIC(15,4),
-                tempo_producao NUMERIC(15,4),
-                perc_irog NUMERIC(15,4)
-            )
-        """))
-
-
-# ==============================================================================
-# LOADERS
+# LOADERS (ENTRADA DE DADOS)
 # ==============================================================================
 def load_producao():
     items = fix_and_load_json("producao.json")
-    if not items: return
-
+    if not items: return 0
     df = pd.DataFrame(items)
     df['produto'] = df['produto'].astype(str).str.split('\\').str[0]
     df['data_hora_ini'] = pd.to_datetime(df['inicio'], format='%d/%m/%Y %H:%M', errors='coerce')
     df['data_hora_fim'] = pd.to_datetime(df['fim'], format='%d/%m/%Y %H:%M', errors='coerce')
     df['situacao'] = 'F'
-
     df = df.dropna(subset=['data_hora_ini', 'data_hora_fim'])
-
-    df[['op','recurso','produto','data_hora_ini','data_hora_fim',
-        'quantidade','peso','situacao']].to_sql(
-        'pcpapproducao', engine, if_exists='append', index=False
-    )
-
-    print(f"✅ Produção: {len(df)} linhas.")
-
+    df[['op','recurso','produto','data_hora_ini','data_hora_fim','quantidade','peso','situacao']].to_sql('pcpapproducao', engine, if_exists='append', index=False)
+    return len(df)
 
 def load_parada():
     items = fix_and_load_json("parada.json")
-    if not items: return
-
+    if not items: return 0
     df = pd.DataFrame(items)
     col_ini = 'incio' if 'incio' in df.columns else 'inicio'
-
-    if 'motivo_parada' in df.columns and 'descricao' not in df.columns:
-        df.rename(columns={'motivo_parada': 'descricao'}, inplace=True)
-
-    df['descricao'] = df.get('descricao', 'NA').fillna('NA')
     df['data_hora_ini'] = pd.to_datetime(df[col_ini], format='%d/%m/%Y %H:%M', errors='coerce')
     df['data_hora_fim'] = pd.to_datetime(df['fim'], format='%d/%m/%Y %H:%M', errors='coerce')
-    df['op'] = df['op'].fillna(0).astype(int)
-
-    motivos = {d: i+1 for i, d in enumerate(df['descricao'].unique())}
-    df['motivo'] = df['descricao'].map(motivos)
-
+    df['op'] = pd.to_numeric(df['op'], errors='coerce').fillna(0).astype(int)
+    df['descricao'] = df.get('descricao', df.get('motivo_parada', 'NA')).fillna('NA')
     df = df.dropna(subset=['data_hora_ini','data_hora_fim'])
-
-    df[['op','recurso','data_hora_ini','data_hora_fim',
-        'motivo','descricao']].to_sql(
-        'pcpapparada', engine, if_exists='append', index=False
-    )
-
-    print(f"✅ Parada: {len(df)} linhas.")
-
+    df[['op','recurso','data_hora_ini','data_hora_fim','descricao']].to_sql('pcpapparada', engine, if_exists='append', index=False)
+    return len(df)
 
 def load_perda():
     items = fix_and_load_json("perda.json")
-    if not items: return
-
+    if not items: return 0
     df = pd.DataFrame(items)
-    df['produto'] = df['produto'].astype(str).str.split('\\').str[0]
     df['data_hora'] = pd.to_datetime(df['data_hora'], format='%d/%m/%Y %H:%M', errors='coerce')
-    df['op'] = df['op'].fillna(0).astype(int)
+    df[['op','recurso','produto','data_hora','peso']].to_sql('pcpapperda', engine, if_exists='append', index=False)
+    return len(df)
 
-    if 'tipo_perda' in df.columns:
-        df['motivo'] = df['tipo_perda'].fillna(0).astype(int)
-    else:
-        df['motivo_perda'] = df.get('motivo_perda','NA')
-        motivos = {d: i+1 for i, d in enumerate(df['motivo_perda'].unique())}
-        df['motivo'] = df['motivo_perda'].map(motivos)
-
-    df['motivo_descr'] = df.get('motivo_perda', df['motivo'].astype(str))
-
-    df[['op','recurso','produto','data_hora','peso',
-        'motivo','motivo_descr']].to_sql(
-        'pcpapperda', engine, if_exists='append', index=False
-    )
-
-    print(f"✅ Perda: {len(df)} linhas.")
-
-def load_agrtempos():
-    items = fix_and_load_json("AGRTEMPOS.json")
-    if not items: return
-
+def load_op_recurso():
+    items = fix_and_load_json("pcpoprecurso.json")
+    if not items: return 0
     df = pd.DataFrame(items)
-    
-    # Tratamento de Datas
-    df['instante_inicio'] = pd.to_datetime(df['instante_inicio'], format='%d/%m/%Y %H:%M', errors='coerce')
-    df['instante_fim'] = pd.to_datetime(df['instante_fim'], format='%d/%m/%Y %H:%M', errors='coerce')
-    
-    # Garantia de Numéricos (substitui vírgula por ponto se necessário e converte)
-    cols_num = ['op', 'recurso', 'quantidade_prod', 'peso_prod']
+    df['data_prog_ini'] = pd.to_datetime(df['data_prog_ini'], format='%d/%m/%y', errors='coerce')
+    df['data_prog_fim'] = pd.to_datetime(df['data_prog_fim'], format='%d/%m/%y', errors='coerce')
+    df['data_hora_inicio'] = pd.to_datetime(df['data_hora_inicio'], format='%d/%m/%Y %H:%M', errors='coerce')
+    df['data_hora_fim'] = pd.to_datetime(df['data_hora_fim'], format='%d/%m/%Y %H:%M', errors='coerce')
+    cols_num = ['quantidade', 'c_quantidade_produzida', 'c_quantidade_perdida', 'peso', 'tempo_acerto']
     for col in cols_num:
-        if col in df.columns:
-            # Força conversão para numérico, transformando erros em NaN e depois em 0
-            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+        if col in df.columns: df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+    cols_final = ['op', 'recurso', 'etapa', 'quantidade', 'data_prog_ini', 'data_prog_fim',
+                  'descricao_situacao', 'data_hora_inicio', 'data_hora_fim',
+                  'c_quantidade_produzida', 'c_quantidade_perdida', 'peso', 'tempo_acerto']
+    df[[c for c in cols_final if c in df.columns]].to_sql('pcp_op_recurso', engine, if_exists='append', index=False)
+    return len(df)
 
-    # Seleção exata para a tabela
-    df_final = df[[
-        'op', 'recurso', 'produto', 
-        'instante_inicio', 'instante_fim', 
-        'quantidade_prod', 'peso_prod', 'situacao'
-    ]].copy()
-    
-    df_final.to_sql('pcp_agrtempos', engine, if_exists='append', index=False)
-    print(f"✅ AGRTEMPOS: {len(df_final)} linhas.")
-
-
-def load_irog_geral():
-    items = fix_and_load_json("tmpcalculoirog.json")
-    if not items: return
-
+def load_op():
+    items = fix_and_load_json("pcpop.json")
+    if not items: return 0
     df = pd.DataFrame(items)
-    
-    # Mapeamento JSON -> Banco (Note o perc_iap virando perc_oee)
-    mapa = {
-        'recurso': 'recurso',
-        'tipo_recurso': 'tipo_recurso',
-        'tempo_disponivel': 'tempo_disponivel',
-        'tempo_producao': 'tempo_producao',
-        'tempo_ocioso': 'tempo_ocioso',
-        'produtividade_real': 'produtividade_real',
-        'perc_irog': 'perc_irog',
-        'perc_iap': 'perc_oee' 
-    }
-    
-    # Filtra colunas existentes e renomeia
-    cols = [c for c in mapa.keys() if c in df.columns]
-    df_final = df[cols].rename(columns=mapa)
-    
-    # Garante que sejam numéricos
-    for col in df_final.columns:
-         df_final[col] = pd.to_numeric(df_final[col], errors='coerce').fillna(0)
-    
-    df_final.to_sql('pcp_irog_geral', engine, if_exists='append', index=False)
-    print(f"✅ IROG Geral: {len(df_final)} linhas.")
+    for col in ['data_inc', 'data_entrega']:
+        df[col] = pd.to_datetime(df[col], format='%d/%m/%y', errors='coerce')
+    for col in ['quantidade', 'peso', 'op_principal']:
+        if col in df.columns: df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+    df[['op','produto','quantidade','situacao','data_inc','descricao_situacao',
+        'data_entrega','composicao','versao','op_principal','peso','observacao']].to_sql('pcp_op', engine, if_exists='append', index=False)
+    return len(df)
 
-
-def load_irog_turno():
-    items = fix_and_load_json("tmpcalculoirogturno.json")
-    if not items: return
-
+def load_ficha():
+    items = fix_and_load_json("pcpficha.json")
+    if not items: return 0
     df = pd.DataFrame(items)
-    
-    # Tratamento específico para o IROG Turno
-    df_final = df[[
-        'recurso', 'turno', 'tempo_disponivel', 
-        'tempo_producao', 'perc_irog'
-    ]].copy()
-    
-    cols_num = ['recurso', 'tempo_disponivel', 'tempo_producao', 'perc_irog']
+    df[['produto','atributo','valor_padrao','versao']].to_sql('pcp_ficha', engine, if_exists='append', index=False)
+    return len(df)
+
+def load_cap_recurso():
+    items = fix_and_load_json("pcpcaprecurso.json")
+    if not items: return 0
+    df = pd.DataFrame(items)
+    cols_num = ['tempo_acerto', 'minutos_unidade', 'perc_eficiencia']
     for col in cols_num:
-        df_final[col] = pd.to_numeric(df_final[col], errors='coerce').fillna(0)
-    
-    df_final.to_sql('pcp_irog_turno', engine, if_exists='append', index=False)
-    print(f"✅ IROG Turno: {len(df_final)} linhas.")
-
+        if col in df.columns: df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+    df[['codigo','unidade','nome','recurso','etapa','tempo_acerto',
+        'minutos_unidade','recurso_padrao','perc_eficiencia']].to_sql('pcp_cap_recurso', engine, if_exists='append', index=False)
+    return len(df)
 
 # ==============================================================================
-# INDEXES
+# DATABASE DDL
 # ==============================================================================
-def create_indexes():
-    print("⚡ Criando índices...")
+def prepare_database():
+    print("🔨 Recriando estrutura do banco...")
     with engine.begin() as conn:
-        conn.execute(text("CREATE INDEX idx_prod_op ON pcpapproducao(op)"))
-        conn.execute(text("CREATE INDEX idx_par_op ON pcpapparada(op)"))
-        conn.execute(text("CREATE INDEX idx_per_op ON pcpapperda(op)"))
+        tables = ["vw_dataset_ml", "pcpapproducao", "pcpapparada", "pcpapperda", 
+                  "pcp_op", "pcp_ficha", "pcp_cap_recurso", "pcp_op_recurso"]
+        for t in tables:
+            conn.execute(text(f"DROP {'VIEW' if t.startswith('vw_') else 'TABLE'} IF EXISTS {t} CASCADE"))
 
+        conn.execute(text("CREATE TABLE pcpapproducao (op BIGINT, recurso INT, produto VARCHAR(50), data_hora_ini TIMESTAMP, data_hora_fim TIMESTAMP, quantidade NUMERIC(15,4), peso NUMERIC(15,4), situacao CHAR(1))"))
+        conn.execute(text("CREATE TABLE pcpapparada (op BIGINT, recurso INT, data_hora_ini TIMESTAMP, data_hora_fim TIMESTAMP, descricao VARCHAR(100))"))
+        conn.execute(text("CREATE TABLE pcpapperda (op BIGINT, recurso INT, produto VARCHAR(50), data_hora TIMESTAMP, peso NUMERIC(15,4))"))
+        conn.execute(text("CREATE TABLE pcp_op (op BIGINT, produto VARCHAR(50), quantidade NUMERIC(15,4), situacao CHAR(1), data_inc DATE, descricao_situacao VARCHAR(50), data_entrega DATE, composicao VARCHAR(50), versao VARCHAR(10), op_principal BIGINT, peso NUMERIC(15,4), observacao TEXT)"))
+        conn.execute(text("CREATE TABLE pcp_ficha (produto VARCHAR(50), atributo INT, valor_padrao TEXT, versao VARCHAR(10))"))
+        conn.execute(text("CREATE TABLE pcp_cap_recurso (codigo VARCHAR(50), unidade VARCHAR(10), nome VARCHAR(100), recurso INT, etapa INT, tempo_acerto INT, minutos_unidade NUMERIC(15,8), recurso_padrao CHAR(1), perc_eficiencia NUMERIC(15,4))"))
+        conn.execute(text("CREATE TABLE pcp_op_recurso (op BIGINT, recurso INT, etapa INT, quantidade NUMERIC(15,4), data_prog_ini DATE, data_prog_fim DATE, descricao_situacao VARCHAR(50), data_hora_inicio TIMESTAMP, data_hora_fim TIMESTAMP, c_quantidade_produzida NUMERIC(15,4), c_quantidade_perdida NUMERIC(15,4), peso NUMERIC(15,4), tempo_acerto INT)"))
 
-# ==============================================================================
-# VIEW
-# ==============================================================================
 def create_view():
     print("🧠 Criando VIEW ML...")
     with engine.begin() as conn:
-        conn.execute(text("""
-            CREATE VIEW vw_dataset_ml AS
-            SELECT 
-                p.op,
-                p.recurso AS id_maquina,
-                CAST(NULLIF(regexp_replace(p.produto, '[^0-9]', '', 'g'), '') AS INTEGER) AS id_produto,
-                EXTRACT(HOUR FROM p.data_hora_ini) AS hora_inicio,
-                EXTRACT(EPOCH FROM (p.data_hora_fim - p.data_hora_ini))/60 AS duracao_total_min,
-                COALESCE(par.tempo,0) AS tempo_parado_min,
-                COALESCE(par.qtd,0) AS qtd_interrupcoes,
-                COALESCE(perd.peso,0) AS target_perda_kg
-            FROM pcpapproducao p
-            LEFT JOIN (
-                SELECT op,
-                       SUM(EXTRACT(EPOCH FROM (data_hora_fim - data_hora_ini))/60) AS tempo,
-                       COUNT(*) AS qtd
-                FROM pcpapparada
-                WHERE op > 0
-                GROUP BY op
-            ) par ON p.op = par.op
-            LEFT JOIN (
-                SELECT op,
-                       SUM(peso) AS peso
-                FROM pcpapperda
-                WHERE op > 0
-                GROUP BY op
-            ) perd ON p.op = perd.op
-            WHERE p.data_hora_ini IS NOT NULL
-              AND p.data_hora_fim IS NOT NULL
-              AND p.produto ~ '^[0-9]+$'
-        """))
-
+        conn.execute(text("CREATE VIEW vw_dataset_ml AS SELECT p.op, p.recurso AS id_maquina, p.produto, EXTRACT(HOUR FROM p.data_hora_ini) AS hora_inicio, EXTRACT(EPOCH FROM (p.data_hora_fim - p.data_hora_ini))/60 AS duracao_total_min, COALESCE(perd.peso,0) AS target_perda_kg FROM pcpapproducao p LEFT JOIN (SELECT op, SUM(peso) AS peso FROM pcpapperda GROUP BY op) perd ON p.op = perd.op"))
 
 # ==============================================================================
 # MAIN
 # ==============================================================================
 def run_etl():
-    print("\n🚀 INICIANDO ETL MASTER V3...\n")
-
+    print("\n🚀 INICIANDO ETL MASTER V5 (CONSOLIDADO)...\n")
     prepare_database()
-    load_producao()
-    load_parada()
-    load_perda()
-    create_indexes()
+    
+    counts = {
+        "Produção": load_producao(),
+        "Parada": load_parada(),
+        "Perda": load_perda(),
+        "OP Recurso": load_op_recurso(),
+        "OP Geral": load_op(),
+        "Ficha Técnica": load_ficha(),
+        "Capacidade": load_cap_recurso()
+    }
+
     create_view()
-    # --- AS NOVAS CHAMADAS ---
-    load_agrtempos()
-    load_irog_geral()
-    load_irog_turno()
-    # -------------------------
-
-    print("\n🏁 ETL CONCLUÍDO COM SUCESSO!\n")
-
+    
+    print("\n🏁 RESUMO FINAL DA IMPORTAÇÃO:")
+    for tabela, total in counts.items():
+        print(f"✅ {tabela}: {total} linhas.")
+    print("\nPROCESSO CONCLUÍDO COM SUCESSO!\n")
 
 if __name__ == "__main__":
     run_etl()
